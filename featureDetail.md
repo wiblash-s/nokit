@@ -27,6 +27,7 @@ Implementation will begin with the **Dashboard**.
 | Maps | ✅ Implemented | Standard map pool (12 maps), favorites system (localStorage), **two-mode workshop map management** (`internal/workshop`) — Mode A (default) lists installed maps via RCON `ds_workshop_listmaps` (fallback `maps *`) → `GET /api/servers/{id}/maps/workshop`, resolving workshop IDs from a DB cache (`workshop_maps`) populated when maps are loaded through the panel; Mode B (opt-in, when a volume is mounted at `/workshop/<serverId>`) scans the filesystem for exact ID↔name mapping incl. multiple versions, with runtime write-probed uninstall (`DELETE /api/servers/{id}/maps/workshop/{id}`). Load endpoint `POST /api/servers/{id}/maps/workshop/load`. Workshop map thumbnails via the Steam Web API (`internal/steam`, cached on disk, served from `GET /api/maps/thumbnail/{id}`, enabled by `STEAM_API_KEY`), map cycle editor, RCON integration (changelevel, host_workshop_map) |
 | CVAR Presets | ❌ Not built | Demo only / planned |
 | Config Editor | ✅ Implemented | File browser tree view, code editor with line numbers, unsaved changes tracking, save/reload/exec via RCON, support for .cfg and .json files |
+| Docker secrets (`_FILE`) | ✅ Implemented | `docker-entrypoint.sh` loads `PANEL_PASSWORD`, `RCON_PASSWORD` (incl. per-server `RCON_PASSWORD_<UPPER_ID>`), `STEAM_API_KEY`, `OIDC_CLIENT_SECRET` from `*_FILE` paths (Docker Swarm / K8s secrets). Non-secret OIDC URLs stay plain env vars. |
 | Plugins | ❌ Not built | Demo only / planned |
 | Scheduler | ❌ Not built | Demo only / planned |
 | Admin | ❌ Not built | Demo only / planned |
@@ -859,6 +860,41 @@ The public demo (`nokit.app/demo`) is a pre-authenticated single-page mock — t
 - Lock held during final execute to ensure atomicity
 
 **Impact:** Eliminates crashes during network instability, server restarts, or CS2 RCON timeouts. Reduces server load by preventing rapid reconnection attempts.
+
+---
+
+## Deployment Enhancements
+
+### Docker secrets — `_FILE` env var support (2026-07-28)
+
+**Feature:** The runtime image now supports the conventional `*_FILE`
+environment-variable pattern for sensitive settings, so credentials can be
+delivered as mounted files (Docker Swarm secrets, Kubernetes secrets, Podman,
+etc.) instead of plaintext env vars visible in `docker inspect`/process lists.
+
+**Implementation** (`docker-entrypoint.sh`, `Dockerfile`):
+- A new POSIX-sh entrypoint (`docker-entrypoint.sh`) defines a `file_env`
+  helper: for a variable `FOO`, if `FOO_FILE` is set and readable, its contents
+  (with a single trailing newline stripped) are exported as `FOO`; the
+  `FOO_FILE` var is then unset so it never reaches the app. Setting both `FOO`
+  and `FOO_FILE` is a hard error.
+- Applied to the four secrets: `PANEL_PASSWORD`, `STEAM_API_KEY`,
+  `OIDC_CLIENT_SECRET`, and `RCON_PASSWORD`. Because Defuse reads per-server
+  `RCON_PASSWORD_<UPPER_SERVER_ID>` (see `internal/config/config.go`), the
+  entrypoint also scans the environment and resolves every
+  `RCON_PASSWORD_*_FILE` present, enabling one mounted secret per server.
+- The Dockerfile `COPY`s the script to `/usr/local/bin/docker-entrypoint.sh`,
+  marks it executable, and sets it as `ENTRYPOINT` (with `CMD []`), wrapping the
+  `/defuse` binary via `exec "$@"` so signal handling / PID 1 semantics are
+  preserved.
+
+**Scope:** Only credentials get `_FILE` support. The non-secret OIDC URLs
+(`OIDC_ISSUER_URL`, `OIDC_REDIRECT_URL`) are public configuration — the issuer
+URL is published in the OIDC discovery document and the redirect URL is
+registered with the IdP — so they remain plain env vars by design.
+
+**Docs:** README gains a "Docker secrets (`_FILE` env vars)" section with a
+support matrix and a Docker Swarm compose example.
 
 ---
 

@@ -53,9 +53,17 @@ RUN apk add --no-cache ca-certificates
 
 COPY --from=go-builder /bin/defuse /defuse
 
+# Entrypoint wrapper that adds Docker secrets (`_FILE`) support for sensitive
+# settings (PANEL_PASSWORD, RCON_PASSWORD, STEAM_API_KEY, OIDC_CLIENT_SECRET)
+# before exec'ing the binary. See docker-entrypoint.sh and the README section
+# "Docker secrets (`_FILE` env vars)".
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
 # 8080/tcp: web UI + API. 27500/udp: CS2 log ingestion (logaddress sink).
 EXPOSE 8080
 EXPOSE 27500/udp
 # No USER directive — let the orchestrator set the UID/GID via `user:` in
 # compose or the TrueNAS app config (e.g. user: "568:568").
-ENTRYPOINT ["/defuse"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD []
