@@ -59,6 +59,79 @@ docker compose up -d
 
 Open `http://localhost:8080`.
 
+## Docker secrets (`_FILE` env vars)
+
+For production deployments you should avoid putting credentials in plain
+environment variables (they show up in `docker inspect`, process listings, and
+compose files). The container supports the widely-used **`_FILE` convention**
+(the same one the official `postgres`/`mysql` images use): for any supported
+secret `FOO`, set `FOO_FILE` to a path and the entrypoint reads the file's
+contents into `FOO` at startup. A single trailing newline is stripped.
+
+Supported secrets:
+
+| Env var | `_FILE` variant | Purpose |
+|---------|-----------------|---------|
+| `PANEL_PASSWORD` | `PANEL_PASSWORD_FILE` | Local-mode panel login password |
+| `RCON_PASSWORD` | `RCON_PASSWORD_FILE` | RCON password (also `RCON_PASSWORD_<UPPER_SERVER_ID>_FILE` per server) |
+| `STEAM_API_KEY` | `STEAM_API_KEY_FILE` | Steam Web API key for workshop thumbnails |
+| `OIDC_CLIENT_SECRET` | `OIDC_CLIENT_SECRET_FILE` | OIDC client secret (oidc auth mode) |
+
+Notes:
+
+- Setting both `FOO` and `FOO_FILE` at once is a hard error — pick one.
+- **Non-secret** OIDC settings (`OIDC_ISSUER_URL`, `OIDC_REDIRECT_URL`) are
+  public configuration, not credentials, so they have **no** `_FILE` variant —
+  keep them as plain env vars.
+
+### Docker Swarm example
+
+```yaml
+services:
+  defuse:
+    image: ghcr.io/wiblash-s/nokit:latest
+    ports:
+      - "8080:8080"
+      - "27500:27500/udp"
+    environment:
+      # Point each secret at the file Swarm mounts under /run/secrets/.
+      PANEL_PASSWORD_FILE: /run/secrets/panel_password
+      RCON_PASSWORD_FILE: /run/secrets/rcon_password
+      STEAM_API_KEY_FILE: /run/secrets/steam_api_key
+      OIDC_CLIENT_SECRET_FILE: /run/secrets/oidc_client_secret
+      # Non-secret config stays as plain env vars:
+      AUTH_MODE: oidc
+      OIDC_ISSUER_URL: https://auth.example.com
+      OIDC_REDIRECT_URL: https://rcon.example.com/api/auth/callback
+      CONFIG_PATH: /etc/defuse/config.yaml
+      DB_PATH: /data/nokit.db
+    secrets:
+      - panel_password
+      - rcon_password
+      - steam_api_key
+      - oidc_client_secret
+    volumes:
+      - ./config.yaml:/etc/defuse/config.yaml:ro
+      - nokit_data:/data
+
+secrets:
+  panel_password:
+    external: true          # docker secret create panel_password ./panel_password.txt
+  rcon_password:
+    external: true
+  steam_api_key:
+    external: true
+  oidc_client_secret:
+    external: true
+
+volumes:
+  nokit_data:
+```
+
+The same pattern works with plain `docker compose` (non-Swarm) by pointing the
+`*_FILE` vars at any mounted file, and with Kubernetes by mounting a `Secret`
+as a volume and setting the `*_FILE` vars to the mounted paths.
+
 ## Configuration
 
 Servers are configured in `config.yml`. Secrets come from environment variables.
